@@ -64,7 +64,7 @@ Then add the cloned `FusionQuickSlice` folder directly under Fusion 360 **Add-In
 
 - Preferences (language, destination, slicer path, output folder, format, refinement, etc.) are persisted in `settings.json` inside the add-in folder.
 - **Merged Single File** supports both **STL** and **STEP** without modifying your active design or timeline; for 3MF/OBJ, use **Separate Parts**.
-- For **STEP** exports, individual occurrences export their native component directly, while individual bodies and multi-selection merged STEP exports assemble exact world-transformed geometry in an invisible background document and close it automatically.
+- For **STEP** exports, individual occurrences export their native component directly, while individual bodies and multi-selection merged STEP exports assemble exact world-transformed geometry in a temporary document that closes automatically and returns focus to your design without touching your timeline.
 - Temporary batches created for direct slicer imports live under `<system_temp>/FusionQuickSlice_Slicer` and are auto-pruned (keeps the latest 8 batches / 24h) so slicers never lose files while loading.
 
 ## 📄 License

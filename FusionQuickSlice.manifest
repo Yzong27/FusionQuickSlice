@@ -7,7 +7,7 @@
     "": "Multi-select solid bodies or components in Fusion 360 to send directly to your slicer or batch export high-detail STL, 3MF, OBJ, or STEP files (ZH/EN bilingual UI).",
     "zh-CN": "在 Fusion 360 中多选实体或零部件，在统一面板中一键直接导入指定切片软件，或批量导出高精度 STL、3MF、OBJ 与 STEP 模型（支持中英双语切换）。"
   },
-  "version": "1.6.0",
+  "version": "1.6.1",
   "supportedOS": "windows|mac",
   "editEnabled": true,
   "runOnStartup": false

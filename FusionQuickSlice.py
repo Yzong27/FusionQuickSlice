@@ -40,6 +40,8 @@ _ui = None
 _command_definition = None
 _toolbar_panel = None
 _toolbar_control = None
+_step_custom_event = None
+_pending_step_jobs = {}
 
 _last_folder = None
 _detected_slicers_cache = None
@@ -49,6 +51,7 @@ _detected_slicers_cache = None
 
 COMMAND_ID = 'FusionQuickSliceCommand'
 _LEGACY_COMMAND_IDS = ('QuickSTLExportCommand', 'QuickSendToSlicerCommand')
+STEP_CUSTOM_EVENT_ID = 'FusionQuickSliceStepExportEvent'
 
 WORKSPACE_ID = 'FusionSolidEnvironment'
 PANEL_ID = 'SolidScriptsAddinsPanel'
@@ -1008,112 +1011,344 @@ def _collect_entity_world_bodies(entity, temp_brep_mgr):
     return results
 
 
-def _export_step_via_temp_doc(grouped_bodies, output_path, lang=LANG_ZH):
-    """在后台无界面直接建模临时文档中组装实体并导出为 STEP，不改动用户当前设计。"""
-    temp_doc = _app.documents.add(adsk.core.DocumentTypes.FusionDesignDocumentType, False)
-    if not temp_doc:
-        raise RuntimeError(_tr(lang, 'err_step_temp_doc'))
+def _add_transient_body_to_component(target_comp, transient_body, design_type, body_name=''):
+    """将内存临时 BRepBody 写入目标组件，兼容直接建模与参数化模式。"""
+    new_body = None
+    if design_type == adsk.fusion.DesignTypes.DirectDesignType:
+        new_body = target_comp.bRepBodies.add(transient_body)
+    else:
+        base_feat = target_comp.features.baseFeatures.add()
+        base_feat.startEdit()
+        try:
+            new_body = target_comp.bRepBodies.add(transient_body, base_feat)
+        finally:
+            base_feat.finishEdit()
+
+    if new_body and body_name:
+        try:
+            new_body.name = body_name
+        except Exception:
+            pass
+    return new_body
+
+
+def _clear_component_contents(comp):
+    """清空临时文档根组件中的实体和子零部件，便于同一批次复用同一个临时文档。"""
+    try:
+        while comp.occurrences.count > 0:
+            comp.occurrences.item(comp.occurrences.count - 1).deleteMe()
+    except Exception:
+        pass
+    try:
+        while comp.bRepBodies.count > 0:
+            comp.bRepBodies.item(comp.bRepBodies.count - 1).deleteMe()
+    except Exception:
+        pass
+
+
+def _export_step_groups_in_temp_doc(temp_design, grouped_bodies, output_path, lang=LANG_ZH):
+    """在已打开的临时文档中写入实体集合并导出单个 STEP 文件。"""
+    temp_root = temp_design.rootComponent
+    _clear_component_contents(temp_root)
+
+    added_count = 0
+    design_type = temp_design.designType
+    if len(grouped_bodies) == 1:
+        # 单个独立实体直接放在根组件下，避免多余的嵌套装配层级。
+        _, bodies = grouped_bodies[0]
+        for b_name, transient_body in bodies:
+            _add_transient_body_to_component(temp_root, transient_body, design_type, b_name)
+            added_count += 1
+    else:
+        # 多选合并导出时，每个选中对象建一个命名子零部件，兼顾精准装配位姿与清晰结构名。
+        identity = adsk.core.Matrix3D.create()
+        for group_name, bodies in grouped_bodies:
+            if not bodies:
+                continue
+            sub_occ = temp_root.occurrences.addNewComponent(identity)
+            sub_comp = sub_occ.component
+            if group_name:
+                try:
+                    sub_comp.name = group_name
+                except Exception:
+                    pass
+            for b_name, transient_body in bodies:
+                _add_transient_body_to_component(sub_comp, transient_body, design_type, b_name)
+                added_count += 1
+
+    if added_count == 0:
+        raise RuntimeError(_tr(lang, 'err_step_no_bodies'))
 
     try:
-        temp_design = adsk.fusion.Design.cast(
-            temp_doc.products.itemByProductType('DesignProductType')
-        )
-        if not temp_design:
-            raise RuntimeError(_tr(lang, 'err_step_temp_doc'))
-        temp_design.designType = adsk.fusion.DesignTypes.DirectDesignType
-        temp_root = temp_design.rootComponent
+        adsk.doEvents()
+    except Exception:
+        pass
 
-        added_count = 0
-        if len(grouped_bodies) == 1:
-            # 单个独立实体直接放在根组件下，避免多余的嵌套装配层级。
-            _, bodies = grouped_bodies[0]
-            for b_name, transient_body in bodies:
-                new_body = temp_root.bRepBodies.add(transient_body)
-                if new_body and b_name:
-                    try:
-                        new_body.name = b_name
-                    except Exception:
-                        pass
-                added_count += 1
-        else:
-            # 多选合并导出时，每个选中对象建一个命名子零部件，兼顾精准装配位姿与清晰结构名。
-            identity = adsk.core.Matrix3D.create()
-            for group_name, bodies in grouped_bodies:
-                if not bodies:
-                    continue
-                sub_occ = temp_root.occurrences.addNewComponent(identity)
-                sub_comp = sub_occ.component
-                if group_name:
-                    try:
-                        sub_comp.name = group_name
-                    except Exception:
-                        pass
-                for b_name, transient_body in bodies:
-                    new_body = sub_comp.bRepBodies.add(transient_body)
-                    if new_body and b_name:
-                        try:
-                            new_body.name = b_name
-                        except Exception:
-                            pass
-                    added_count += 1
+    step_export_mgr = temp_design.exportManager
+    creator = getattr(step_export_mgr, 'createSTEPExportOptions', None)
+    if not creator:
+        raise RuntimeError(_tr(lang, 'err_format_unsupported', fmt='STEP'))
 
-        if added_count == 0:
-            raise RuntimeError(_tr(lang, 'err_step_no_bodies'))
-
-        step_export_mgr = temp_design.exportManager
-        creator = getattr(step_export_mgr, 'createSTEPExportOptions', None)
-        if not creator:
-            raise RuntimeError(_tr(lang, 'err_format_unsupported', fmt='STEP'))
+    # 1-arg 导出整个临时文档，兼容全版本 Fusion 360。
+    try:
+        options = creator(output_path)
+    except Exception:
         options = creator(output_path, temp_root)
-        if not options:
-            raise RuntimeError(_tr(lang, 'err_options_null', fmt='STEP'))
-        if not step_export_mgr.execute(options):
-            raise RuntimeError(_tr(lang, 'err_export_failed'))
-    finally:
-        try:
-            temp_doc.close(False)
-        except Exception:
-            pass
+
+    if not options:
+        raise RuntimeError(_tr(lang, 'err_options_null', fmt='STEP'))
+    if not step_export_mgr.execute(options):
+        raise RuntimeError(_tr(lang, 'err_export_failed'))
+    if not (os.path.isfile(output_path) and os.path.getsize(output_path) > 0):
+        raise RuntimeError(_tr(lang, 'err_export_failed'))
 
 
-def _export_single_step_entity(export_manager, geometry, display_name, output_path, lang=LANG_ZH):
-    """将单个选中的零部件或实体导出为独立 STEP 文件。"""
-    occ = adsk.fusion.Occurrence.cast(geometry)
-    comp = occ.component if occ else adsk.fusion.Component.cast(geometry)
-    if comp is not None:
-        creator = getattr(export_manager, 'createSTEPExportOptions', None)
-        if not creator:
-            raise RuntimeError(_tr(lang, 'err_format_unsupported', fmt='STEP'))
+def _try_direct_component_step_export(export_manager, occ_or_comp, output_path):
+    """对非外部引用的零部件尝试直接导出 STEP，成功且生成非空文件返回 True。"""
+    occ = adsk.fusion.Occurrence.cast(occ_or_comp)
+    if occ is not None:
+        if getattr(occ, 'isReferencedComponent', False):
+            return False
+        comp = occ.component
+    else:
+        comp = adsk.fusion.Component.cast(occ_or_comp)
+
+    if comp is None:
+        return False
+
+    creator = getattr(export_manager, 'createSTEPExportOptions', None)
+    if not creator:
+        return False
+
+    try:
         options = creator(output_path, comp)
         if not options:
-            raise RuntimeError(_tr(lang, 'err_options_null', fmt='STEP'))
-        if export_manager.execute(options):
-            return
-
-    # 单个实体（BRepBody）或直接导出失败时，走无损后台临时文档导出。
-    temp_brep_mgr = adsk.fusion.TemporaryBRepManager.get()
-    bodies = _collect_entity_world_bodies(geometry, temp_brep_mgr)
-    if not bodies:
-        raise RuntimeError(_tr(lang, 'err_step_no_bodies'))
-    _export_step_via_temp_doc([(display_name, bodies)], output_path, lang=lang)
+            return False
+        if export_manager.execute(options) and os.path.isfile(output_path) and os.path.getsize(output_path) > 0:
+            return True
+    except Exception:
+        pass
+    return False
 
 
-def _export_merged_step_entities(resolved_entities, output_path, lang=LANG_ZH):
-    """将多个选中的实体与零部件按精准装配相对位置合并导出为单个 STEP 文件。"""
-    temp_brep_mgr = adsk.fusion.TemporaryBRepManager.get()
-    grouped_bodies = []
-    for geometry, display_name, _ in resolved_entities:
-        bodies = _collect_entity_world_bodies(geometry, temp_brep_mgr)
-        if bodies:
-            grouped_bodies.append((display_name, bodies))
-        try:
-            adsk.doEvents()
-        except Exception:
-            pass
+def _run_deferred_step_job(job):
+    """在命令生命周期结束后于 Fusion 主线程安全执行 STEP 导出任务。"""
+    global _last_folder
+    lang = job['lang']
+    try:
+        orig_doc = job.get('orig_doc') or _app.activeDocument
+        orig_design = job.get('orig_design')
+        export_manager = orig_design.exportManager if orig_design else None
 
-    if not grouped_bodies:
-        raise RuntimeError(_tr(lang, 'err_step_no_bodies'))
-    _export_step_via_temp_doc(grouped_bodies, output_path, lang=lang)
+        successes = []
+        exported_hide_targets = []
+        failures = list(job['initial_failures'])
+        warnings = []
+        hidden_count = 0
+
+        # 每个 task: {'label': str, 'output_path': str, 'direct_entity': entity_or_None,
+        #             'groups': [(name, [(b_name, transient_body), ...]), ...],
+        #             'hide_targets': [(display_name, hide_target), ...]}
+        pending_temp_tasks = []
+
+        for task in job['tasks']:
+            direct_entity = task.get('direct_entity')
+            if direct_entity is not None and export_manager is not None:
+                if _try_direct_component_step_export(export_manager, direct_entity, task['output_path']):
+                    successes.append(task['output_path'])
+                    exported_hide_targets.extend(task['hide_targets'])
+                    continue
+            pending_temp_tasks.append(task)
+
+        if pending_temp_tasks:
+            temp_doc = None
+            try:
+                # 必须使用默认可见文档（visible=False 在 Fusion API 中未实现会报 Error 5）。
+                temp_doc = _app.documents.add(adsk.core.DocumentTypes.FusionDesignDocumentType)
+                if not temp_doc:
+                    raise RuntimeError(_tr(lang, 'err_step_temp_doc'))
+
+                temp_design = adsk.fusion.Design.cast(
+                    temp_doc.products.itemByProductType('DesignProductType')
+                ) or adsk.fusion.Design.cast(_app.activeProduct)
+                if not temp_design:
+                    raise RuntimeError(_tr(lang, 'err_step_temp_doc'))
+
+                try:
+                    temp_design.designType = adsk.fusion.DesignTypes.DirectDesignType
+                except Exception:
+                    pass
+
+                for task in pending_temp_tasks:
+                    try:
+                        _export_step_groups_in_temp_doc(
+                            temp_design,
+                            task['groups'],
+                            task['output_path'],
+                            lang=lang,
+                        )
+                        successes.append(task['output_path'])
+                        exported_hide_targets.extend(task['hide_targets'])
+                    except Exception as task_err:
+                        failures.append((task['label'], str(task_err)))
+            except Exception as doc_err:
+                for task in pending_temp_tasks:
+                    failures.append((task['label'], str(doc_err)))
+            finally:
+                if temp_doc:
+                    try:
+                        temp_doc.close(False)
+                    except Exception:
+                        pass
+                if orig_doc:
+                    try:
+                        orig_doc.activate()
+                    except Exception:
+                        pass
+                try:
+                    adsk.doEvents()
+                except Exception:
+                    pass
+
+        send_to_slicer = job['send_to_slicer']
+        slicer_label = job['slicer_label']
+        slicer_path = job['slicer_path']
+        slicer_launched = False
+        slicer_error = ''
+        if send_to_slicer and successes:
+            try:
+                _launch_slicer(slicer_path, successes, lang=lang)
+                slicer_launched = True
+            except Exception as launch_err:
+                slicer_error = str(launch_err)
+                failures.append((
+                    _tr(lang, 'err_launch_slicer_item', name=slicer_label or slicer_path),
+                    slicer_error,
+                ))
+
+        hide_after_export = job['hide_after_export']
+        allow_hide = hide_after_export and (not send_to_slicer or slicer_launched)
+        if allow_hide:
+            for display_name, hide_target in exported_hide_targets:
+                if not hide_target:
+                    continue
+                try:
+                    if _hide_entity(hide_target):
+                        hidden_count += 1
+                    else:
+                        warnings.append((display_name, _tr(lang, 'warn_no_lightbulb')))
+                except Exception as hide_error:
+                    warnings.append((display_name, _tr(lang, 'warn_hide_failed', err=hide_error)))
+
+        if job['save_locally'] and job['base_folder'] and os.path.isdir(job['base_folder']):
+            _last_folder = job['base_folder']
+        _save_settings(job['settings_updates'])
+
+        _show_result_summary(
+            lang=lang,
+            action_mode=job['action_mode'],
+            format_name='STEP',
+            binary_format=False,
+            export_scope=job['export_scope'],
+            quality_key=job['quality_key'],
+            save_locally=job['save_locally'],
+            export_folder=job['export_folder'],
+            subfolder_name=job['subfolder_name'],
+            send_to_slicer=send_to_slicer,
+            slicer_launched=slicer_launched,
+            slicer_label=slicer_label,
+            slicer_path=slicer_path,
+            slicer_error=slicer_error,
+            hide_after_export=hide_after_export,
+            hidden_count=hidden_count,
+            successes=successes,
+            failures=failures,
+            warnings=warnings,
+        )
+    except Exception:
+        if _ui:
+            _ui.messageBox(_tr(lang, 'err_execute', err=traceback.format_exc()))
+
+
+def _show_result_summary(
+    lang,
+    action_mode,
+    format_name,
+    binary_format,
+    export_scope,
+    quality_key,
+    save_locally,
+    export_folder,
+    subfolder_name,
+    send_to_slicer,
+    slicer_launched,
+    slicer_label,
+    slicer_path,
+    slicer_error,
+    hide_after_export,
+    hidden_count,
+    successes,
+    failures,
+    warnings,
+):
+    """统一格式化并弹出导出 / 发送切片结果摘要。"""
+    if action_mode == 'slicer' and slicer_launched and not failures and not warnings:
+        return
+
+    format_summary = format_name
+    if format_name == 'STL':
+        format_summary += _tr(lang, 'sum_stl_bin') if binary_format else _tr(lang, 'sum_stl_ascii')
+    scope_summary = _tr(lang, 'sum_scope_whole') if export_scope == 'whole' else _tr(lang, 'sum_scope_separate')
+    quality_summary = _tr(lang, 'quality_short_' + quality_key)
+    action_title = _tr(lang, 'sum_action_slicer') if action_mode == 'slicer' else _tr(lang, 'sum_action_export')
+    clean_folder = os.path.normpath(export_folder) if export_folder else ''
+    folder_display = clean_folder if save_locally else _tr(lang, 'sum_folder_temp', folder=clean_folder)
+    meta_line = (
+        _tr(lang, 'sum_meta_cad', fmt=format_summary, scope=scope_summary)
+        if format_name == 'STEP'
+        else _tr(lang, 'sum_meta', fmt=format_summary, scope=scope_summary, quality=quality_summary)
+    )
+    lines = [
+        _tr(lang, 'sum_done', action=action_title, ok=len(successes), fail=len(failures)),
+        meta_line,
+        _tr(lang, 'sum_folder', folder=folder_display),
+    ]
+
+    if subfolder_name:
+        lines.append(_tr(lang, 'sum_subfolder', name=subfolder_name))
+
+    if send_to_slicer:
+        if slicer_launched:
+            lines.append(_tr(lang, 'sum_slicer_ok', label=slicer_label, path=slicer_path))
+        else:
+            lines.append(_tr(lang, 'sum_slicer_fail', reason=slicer_error or _tr(lang, 'sum_slicer_no_files')))
+
+    if hide_after_export:
+        lines.append(_tr(lang, 'sum_hidden', count=hidden_count))
+
+    sep = '：' if lang == LANG_ZH else ': '
+    if successes:
+        lines.append(_tr(lang, 'sum_files_hdr'))
+        for path in successes[:20]:
+            lines.append('  ' + os.path.normpath(path))
+        if len(successes) > 20:
+            lines.append(_tr(lang, 'sum_files_more', count=len(successes) - 20))
+
+    if failures:
+        lines.append(_tr(lang, 'sum_fail_hdr'))
+        for name, reason in failures[:20]:
+            lines.append('  {}{}{}'.format(name, sep, reason))
+        if len(failures) > 20:
+            lines.append(_tr(lang, 'sum_fail_more', count=len(failures) - 20))
+
+    if warnings:
+        lines.append(_tr(lang, 'sum_warn_hdr'))
+        for name, reason in warnings[:20]:
+            lines.append('  {}{}{}'.format(name, sep, reason))
+        if len(warnings) > 20:
+            lines.append(_tr(lang, 'sum_warn_more', count=len(warnings) - 20))
+
+    _ui.messageBox('\n'.join(lines))
 
 
 def _merge_binary_stl_files(input_paths, output_path, lang=LANG_ZH):
@@ -1246,14 +1481,31 @@ class ExportValidateInputsHandler(adsk.core.ValidateInputsEventHandler):
 
 
 class ExportDestroyHandler(adsk.core.CommandEventHandler):
-    """命令关闭时释放会话引用。"""
+    """命令关闭时释放会话引用，并在确认完成时触发延迟 STEP 导出事件。"""
 
     def __init__(self, session):
         super().__init__()
         self.session = session
 
     def notify(self, args):
-        self.session.destroy()
+        self.session.destroy(args)
+
+
+class StepExportCustomEventHandler(adsk.core.CustomEventHandler):
+    """在命令生命周期外安全执行 STEP 临时文档导出。"""
+
+    def __init__(self):
+        super().__init__()
+
+    def notify(self, args):
+        try:
+            job_id = getattr(args, 'additionalInfo', '')
+            job = _pending_step_jobs.pop(job_id, None)
+            if job:
+                _run_deferred_step_job(job)
+        except Exception:
+            if _ui:
+                _ui.messageBox(_tr(_resolve_language(), 'err_execute', err=traceback.format_exc()))
 
 
 # ----------------------------- 统一命令会话实现 -----------------------------
@@ -1288,6 +1540,7 @@ class ExportSession:
         self._slicer_dialog_open = False
         self._updating_language = False
         self._format_includes_step = None
+        self._pending_step_job = None
 
         self.handlers = []
 
@@ -1851,14 +2104,14 @@ class ExportSession:
 
             subfolder_name = ''
             if save_locally:
-                export_folder = self.folder
+                export_folder = os.path.normpath(self.folder)
                 if self.create_subfolder_input and self.create_subfolder_input.value:
                     subfolder_name = _safe_folder_name(self.subfolder_name_input.value)
                     if not subfolder_name:
                         _ui.messageBox(self._t('err_invalid_subfolder'))
                         return
 
-                    export_folder = os.path.join(self.folder, subfolder_name)
+                    export_folder = os.path.normpath(os.path.join(self.folder, subfolder_name))
                     try:
                         os.makedirs(export_folder, exist_ok=True)
                         if not os.path.isdir(export_folder):
@@ -1868,10 +2121,113 @@ class ExportSession:
                         return
             else:
                 try:
-                    export_folder = _create_slicer_temp_dir()
+                    export_folder = os.path.normpath(_create_slicer_temp_dir())
                 except Exception as temp_error:
                     _ui.messageBox(self._t('err_create_temp', err=temp_error))
                     return
+
+            settings_updates = {
+                'last_lang': self.lang,
+                'last_action': action_mode,
+                'last_format': format_name,
+                'last_scope': export_scope,
+                'last_quality': quality_key,
+                'last_hide_after': hide_after_export,
+            }
+            if save_locally:
+                settings_updates['last_binary'] = bool(self.binary_input.value)
+                if self.folder and os.path.isdir(self.folder):
+                    settings_updates['last_folder'] = os.path.normpath(self.folder)
+            if send_to_slicer and _is_valid_slicer_path(slicer_path):
+                settings_updates['last_slicer'] = os.path.normpath(slicer_path)
+
+            # STEP 导出可能需要临时文档，为避免与 Command.execute() 事务冲突，
+            # 这里先在内存中抓取全部实体快照，命令关闭后通过 CustomEvent 安全写出。
+            if format_name == 'STEP':
+                used_paths = set()
+                initial_failures = []
+                tasks = []
+                temp_brep_mgr = adsk.fusion.TemporaryBRepManager.get()
+
+                if export_scope == 'whole':
+                    resolved_entities = []
+                    for entity in entities:
+                        geometry, display_name, hide_target = _resolve_entity(entity, lang=self.lang)
+                        if geometry:
+                            resolved_entities.append((geometry, display_name, hide_target))
+                        else:
+                            initial_failures.append((self._t('unknown_entity'), self._t('err_unsupported_entity')))
+
+                    if resolved_entities:
+                        try:
+                            document_name = design.parentDocument.name
+                        except Exception:
+                            document_name = ''
+                        whole_name = _safe_filename(document_name or self._t('whole_default_name'), lang=self.lang)
+                        output_path = _unique_path(export_folder, whole_name, used_paths, extension, lang=self.lang)
+
+                        groups = []
+                        hide_targets = []
+                        for geometry, display_name, hide_target in resolved_entities:
+                            bodies = _collect_entity_world_bodies(geometry, temp_brep_mgr)
+                            if bodies:
+                                groups.append((display_name, bodies))
+                            hide_targets.append((display_name, hide_target))
+
+                        if groups:
+                            tasks.append({
+                                'label': self._t('whole_export_item'),
+                                'output_path': output_path,
+                                'direct_entity': None,
+                                'groups': groups,
+                                'hide_targets': hide_targets,
+                            })
+                        else:
+                            initial_failures.append((self._t('whole_export_item'), self._t('err_step_no_bodies')))
+                else:
+                    for entity in entities:
+                        geometry, display_name, hide_target = _resolve_entity(entity, lang=self.lang)
+                        if not geometry:
+                            initial_failures.append((self._t('unknown_entity'), self._t('err_unsupported_entity')))
+                            continue
+
+                        output_path = _unique_path(export_folder, display_name, used_paths, extension, lang=self.lang)
+                        occ = adsk.fusion.Occurrence.cast(geometry)
+                        comp = adsk.fusion.Component.cast(geometry)
+                        direct_entity = geometry if (occ is not None or comp is not None) else None
+                        bodies = _collect_entity_world_bodies(geometry, temp_brep_mgr)
+                        if not bodies and direct_entity is None:
+                            initial_failures.append((display_name, self._t('err_step_no_bodies')))
+                            continue
+
+                        tasks.append({
+                            'label': display_name,
+                            'output_path': output_path,
+                            'direct_entity': direct_entity,
+                            'groups': [(display_name, bodies)] if bodies else [],
+                            'hide_targets': [(display_name, hide_target)],
+                        })
+
+                self._pending_step_job = {
+                    'lang': self.lang,
+                    'orig_doc': _app.activeDocument,
+                    'orig_design': design,
+                    'action_mode': action_mode,
+                    'export_scope': export_scope,
+                    'quality_key': quality_key,
+                    'save_locally': save_locally,
+                    'base_folder': os.path.normpath(self.folder) if self.folder else '',
+                    'export_folder': export_folder,
+                    'subfolder_name': subfolder_name,
+                    'send_to_slicer': send_to_slicer,
+                    'slicer_label': slicer_label,
+                    'slicer_path': slicer_path,
+                    'hide_after_export': hide_after_export,
+                    'settings_updates': settings_updates,
+                    'initial_failures': initial_failures,
+                    'tasks': tasks,
+                }
+                return
 
             export_manager = design.exportManager
             used_paths = set()
@@ -1904,32 +2260,29 @@ class ExportSession:
                             extension,
                             lang=self.lang,
                         )
-                        if format_name == 'STEP':
-                            _export_merged_step_entities(resolved_entities, output_path, lang=self.lang)
-                        else:
-                            temp_dir = tempfile.mkdtemp(prefix='FusionQuickSlice_')
-                            temp_paths = []
-                            try:
-                                for index, (geometry, _, _) in enumerate(resolved_entities):
-                                    temp_path = os.path.join(temp_dir, 'part_{}.stl'.format(index))
-                                    _export_geometry(
-                                        export_manager,
-                                        geometry,
-                                        temp_path,
-                                        'STL',
-                                        binary_format,
-                                        quality_value,
-                                        lang=self.lang,
-                                    )
-                                    temp_paths.append(temp_path)
-                                    try:
-                                        adsk.doEvents()
-                                    except Exception:
-                                        pass
+                        temp_dir = tempfile.mkdtemp(prefix='FusionQuickSlice_')
+                        temp_paths = []
+                        try:
+                            for index, (geometry, _, _) in enumerate(resolved_entities):
+                                temp_path = os.path.join(temp_dir, 'part_{}.stl'.format(index))
+                                _export_geometry(
+                                    export_manager,
+                                    geometry,
+                                    temp_path,
+                                    'STL',
+                                    binary_format,
+                                    quality_value,
+                                    lang=self.lang,
+                                )
+                                temp_paths.append(temp_path)
+                                try:
+                                    adsk.doEvents()
+                                except Exception:
+                                    pass
 
-                                _merge_stl_files(temp_paths, output_path, binary_format, lang=self.lang)
-                            finally:
-                                shutil.rmtree(temp_dir, ignore_errors=True)
+                            _merge_stl_files(temp_paths, output_path, binary_format, lang=self.lang)
+                        finally:
+                            shutil.rmtree(temp_dir, ignore_errors=True)
 
                         successes.append(output_path)
                         for _, display_name, hide_target in resolved_entities:
@@ -1945,24 +2298,15 @@ class ExportSession:
 
                     output_path = _unique_path(export_folder, display_name, used_paths, extension, lang=self.lang)
                     try:
-                        if format_name == 'STEP':
-                            _export_single_step_entity(
-                                export_manager,
-                                geometry,
-                                display_name,
-                                output_path,
-                                lang=self.lang,
-                            )
-                        else:
-                            _export_geometry(
-                                export_manager,
-                                geometry,
-                                output_path,
-                                format_name,
-                                binary_format,
-                                quality_value,
-                                lang=self.lang,
-                            )
+                        _export_geometry(
+                            export_manager,
+                            geometry,
+                            output_path,
+                            format_name,
+                            binary_format,
+                            quality_value,
+                            lang=self.lang,
+                        )
                         successes.append(output_path)
                         exported_hide_targets.append((display_name, hide_target))
                     except Exception as export_error:
@@ -1999,90 +2343,63 @@ class ExportSession:
                     except Exception as hide_error:
                         warnings.append((display_name, self._t('warn_hide_failed', err=hide_error)))
 
-            settings_updates = {
-                'last_lang': self.lang,
-                'last_action': action_mode,
-                'last_format': format_name,
-                'last_scope': export_scope,
-                'last_quality': quality_key,
-                'last_hide_after': hide_after_export,
-            }
-            if save_locally:
-                settings_updates['last_binary'] = bool(self.binary_input.value)
-                if self.folder and os.path.isdir(self.folder):
-                    _last_folder = self.folder
-                    settings_updates['last_folder'] = self.folder
-            if send_to_slicer and _is_valid_slicer_path(slicer_path):
-                settings_updates['last_slicer'] = os.path.normpath(slicer_path)
+            if save_locally and self.folder and os.path.isdir(self.folder):
+                _last_folder = os.path.normpath(self.folder)
             _save_settings(settings_updates)
 
-            if action_mode == 'slicer' and slicer_launched and not failures and not warnings:
-                return
-
-            format_summary = format_name
-            if format_name == 'STL':
-                format_summary += self._t('sum_stl_bin') if binary_format else self._t('sum_stl_ascii')
-            scope_summary = self._t('sum_scope_whole') if export_scope == 'whole' else self._t('sum_scope_separate')
-            quality_summary = self._t('quality_short_' + quality_key)
-            action_title = self._t('sum_action_slicer') if action_mode == 'slicer' else self._t('sum_action_export')
-            folder_display = export_folder if save_locally else self._t('sum_folder_temp', folder=export_folder)
-            meta_line = (
-                self._t('sum_meta_cad', fmt=format_summary, scope=scope_summary)
-                if format_name == 'STEP'
-                else self._t('sum_meta', fmt=format_summary, scope=scope_summary, quality=quality_summary)
+            _show_result_summary(
+                lang=self.lang,
+                action_mode=action_mode,
+                format_name=format_name,
+                binary_format=binary_format,
+                export_scope=export_scope,
+                quality_key=quality_key,
+                save_locally=save_locally,
+                export_folder=export_folder,
+                subfolder_name=subfolder_name,
+                send_to_slicer=send_to_slicer,
+                slicer_launched=slicer_launched,
+                slicer_label=slicer_label,
+                slicer_path=slicer_path,
+                slicer_error=slicer_error,
+                hide_after_export=hide_after_export,
+                hidden_count=hidden_count,
+                successes=successes,
+                failures=failures,
+                warnings=warnings,
             )
-            lines = [
-                self._t('sum_done', action=action_title, ok=len(successes), fail=len(failures)),
-                meta_line,
-                self._t('sum_folder', folder=folder_display),
-            ]
-
-            if subfolder_name:
-                lines.append(self._t('sum_subfolder', name=subfolder_name))
-
-            if send_to_slicer:
-                if slicer_launched:
-                    lines.append(self._t('sum_slicer_ok', label=slicer_label, path=slicer_path))
-                else:
-                    lines.append(self._t('sum_slicer_fail', reason=slicer_error or self._t('sum_slicer_no_files')))
-
-            if hide_after_export:
-                lines.append(self._t('sum_hidden', count=hidden_count))
-
-            sep = '：' if self.lang == LANG_ZH else ': '
-            if successes:
-                lines.append(self._t('sum_files_hdr'))
-                for path in successes[:20]:
-                    lines.append('  ' + path)
-                if len(successes) > 20:
-                    lines.append(self._t('sum_files_more', count=len(successes) - 20))
-
-            if failures:
-                lines.append(self._t('sum_fail_hdr'))
-                for name, reason in failures[:20]:
-                    lines.append('  {}{}{}'.format(name, sep, reason))
-                if len(failures) > 20:
-                    lines.append(self._t('sum_fail_more', count=len(failures) - 20))
-
-            if warnings:
-                lines.append(self._t('sum_warn_hdr'))
-                for name, reason in warnings[:20]:
-                    lines.append('  {}{}{}'.format(name, sep, reason))
-                if len(warnings) > 20:
-                    lines.append(self._t('sum_warn_more', count=len(warnings) - 20))
-
-            _ui.messageBox('\n'.join(lines))
         except Exception:
             if _ui:
                 _ui.messageBox(self._t('err_execute', err=traceback.format_exc()))
 
-    def destroy(self):
+    def destroy(self, args=None):
+        pending_job = self._pending_step_job
+        self._pending_step_job = None
         try:
             if self in _sessions:
                 _sessions.remove(self)
             self.handlers = []
         except Exception:
             pass
+
+        if pending_job:
+            completed = True
+            try:
+                completed_enum = getattr(adsk.core.CommandTerminationReason, 'CompletedTerminationReason', None)
+                if args is not None and completed_enum is not None:
+                    completed = (args.terminationReason == completed_enum)
+            except Exception:
+                completed = True
+
+            if completed:
+                job_id = uuid.uuid4().hex
+                _pending_step_jobs[job_id] = pending_job
+                try:
+                    _app.fireCustomEvent(STEP_CUSTOM_EVENT_ID, job_id)
+                except Exception:
+                    job = _pending_step_jobs.pop(job_id, None)
+                    if job:
+                        _run_deferred_step_job(job)
 
 
 # ----------------------------- 插件生命周期 -----------------------------
@@ -2134,9 +2451,21 @@ def _remove_toolbar_items():
     _command_definition = None
 
 
+def _unregister_step_custom_event():
+    """清理自定义 STEP 延迟导出事件。"""
+    global _step_custom_event
+    try:
+        if _app:
+            _app.unregisterCustomEvent(STEP_CUSTOM_EVENT_ID)
+    except Exception:
+        pass
+    _step_custom_event = None
+    _pending_step_jobs.clear()
+
+
 def run(context):
     """Fusion 360 加载插件时调用。"""
-    global _app, _ui, _command_definition, _toolbar_panel, _toolbar_control, _detected_slicers_cache
+    global _app, _ui, _command_definition, _toolbar_panel, _toolbar_control, _detected_slicers_cache, _step_custom_event
 
     lang = LANG_ZH
     try:
@@ -2145,9 +2474,18 @@ def run(context):
         lang = _resolve_language()
 
         _remove_toolbar_items()
+        _unregister_step_custom_event()
         _handlers.clear()
         _sessions.clear()
         _detected_slicers_cache = None
+
+        try:
+            _step_custom_event = _app.registerCustomEvent(STEP_CUSTOM_EVENT_ID)
+            step_event_handler = StepExportCustomEventHandler()
+            _step_custom_event.add(step_event_handler)
+            _handlers.append(step_event_handler)
+        except Exception:
+            _step_custom_event = None
 
         _command_definition = _ui.commandDefinitions.addButtonDefinition(
             COMMAND_ID,
@@ -2189,6 +2527,7 @@ def stop(context):
     lang = _resolve_language()
     try:
         _remove_toolbar_items()
+        _unregister_step_custom_event()
         _handlers.clear()
         _sessions.clear()
         _detected_slicers_cache = None

@@ -1,17 +1,17 @@
 <div align="center">
 
-# FusionQuickSlice
-
-**Multi-Select Send-to-Slicer & Batch Mesh Export Add-In for Autodesk Fusion 360**
-
 <p>
-  <a href="https://github.com/Yzong27/FusionQuickSlice/blob/main/README.md"><img src="https://img.shields.io/badge/%E8%AF%AD%E8%A8%80-%E5%88%87%E6%8D%A2%E7%AE%80%E4%BD%93%E4%B8%AD%E6%96%87%20%E2%86%92-1677ff?style=for-the-badge" alt="切换简体中文"></a>
+  <a href="https://github.com/Yzong27/FusionQuickSlice/blob/main/README.md"><img src="https://img.shields.io/badge/%E7%AE%80%E4%BD%93%E4%B8%AD%E6%96%87-%E7%82%B9%E5%87%BB%E5%88%87%E6%8D%A2%20%E2%86%92-1677ff?style=for-the-badge" alt="切换简体中文"></a>
   <a href="https://github.com/Yzong27/FusionQuickSlice/releases/latest"><img src="https://img.shields.io/badge/Download-Latest%20Release-2ea44f?style=for-the-badge&logo=github" alt="Download Latest Release"></a>
 </p>
 
 <p>
-  <a href="https://github.com/Yzong27/FusionQuickSlice/blob/main/README.md"><strong>🌐 简体中文</strong></a> &nbsp;|&nbsp; <strong>Current: English</strong>
+  <a href="https://github.com/Yzong27/FusionQuickSlice/blob/main/README.md"><strong>🌐 简体中文</strong></a> &nbsp;|&nbsp; <strong>English</strong>
 </p>
+
+# FusionQuickSlice
+
+**Multi-Select Send-to-Slicer & Batch Mesh Export Add-In for Autodesk Fusion 360**
 
 <p>
   <img src="https://img.shields.io/badge/Autodesk-Fusion%20360%20Add--In-ff6b00?style=flat-square" alt="Fusion 360 Add-In">

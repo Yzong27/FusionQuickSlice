@@ -31,7 +31,7 @@ Fusion 360's built-in **3D Print** command only lets you send a single body or c
   - **Save to Local Folder**: Batch-export to any folder with optional custom subfolder creation and binary/ASCII STL selection.
   - **Save Locally & Open in Slicer**: Archive meshes locally and immediately open them all in your slicer.
 - **Automatic Slicer Detection**: Auto-detects popular slicers across drives/Applications (OrcaSlicer, Bambu Studio, PrusaSlicer, Snapmaker Orca, Creality Print, Anycubic Slicer Next, UltiMaker Cura, QIDIStudio, SuperSlicer, ElegooSlicer, FlashPrint, ideaMaker, Simplify3D, CHITUBOX, LycheeSlicer, etc.), plus a **Browse…** picker for any custom `.exe` / `.app`.
-- **Multi-Format & High Detail by Default**: Supports **STL**, **3MF**, and **OBJ**; defaults to **High** mesh refinement; supports **Separate Parts** (one file per selection) and **Merged Single STL** (combine all selections into one STL).
+- **Multi-Format & CAD STEP Support**: Supports **STL**, **3MF**, **OBJ**, and local **STEP (CAD Solid)** export; mesh formats default to **High** refinement; supports both **Separate Parts** and **Merged Single File** (for both STL and STEP without modifying your design timeline).
 - **Built-in Bilingual UI (ZH / EN)**: Auto-matches Fusion 360's UI language on first run, with an in-dialog **Language** switcher (`简体中文` / `English`) saved automatically.
 - **Optional Hide After Export**: Automatically hides only successfully exported items in the browser to help track multi-part plates (undoable via `Ctrl+Z`).
 - **Zero Dependencies**: Pure Python stdlib + Fusion API, works on both Windows and macOS.
@@ -63,7 +63,8 @@ Then add the cloned `FusionQuickSlice` folder directly under Fusion 360 **Add-In
 ## ⚙️ Notes
 
 - Preferences (language, destination, slicer path, output folder, format, refinement, etc.) are persisted in `settings.json` inside the add-in folder.
-- **Merged Single STL** merges exported triangles cleanly without creating temporary Fusion documents or altering your design; for 3MF/OBJ, use **Separate Parts**.
+- **Merged Single File** supports both **STL** and **STEP** without modifying your active design or timeline; for 3MF/OBJ, use **Separate Parts**.
+- For **STEP** exports, individual occurrences export their native component directly, while individual bodies and multi-selection merged STEP exports assemble exact world-transformed geometry in an invisible background document and close it automatically.
 - Temporary batches created for direct slicer imports live under `<system_temp>/FusionQuickSlice_Slicer` and are auto-pruned (keeps the latest 8 batches / 24h) so slicers never lose files while loading.
 
 ## 📄 License

@@ -6,7 +6,7 @@ FusionQuickSlice — Multi-select batch mesh export & one-click send-to-slicer a
 1. 自动带入启动命令前已选中的对象，也支持在面板内继续多选实体（BRepBody）或零部件（Occurrence）。
 2. 统一界面内置三种输出去向（自动记忆上次选择）：直接发送到切片软件 / 保存到本地文件夹 / 保存本地并用切片软件打开。
 3. 自动识别本机常见切片软件，也支持手动浏览指定任意 .exe / .app 并持久化记忆。
-4. 支持 STL、3MF、OBJ 格式及“独立零件 / 合并整体”两种方式；网格精度默认高精度。
+4. 支持 STL、3MF、OBJ、STEP（本地导出）格式及“独立零件 / 合并整体”两种方式；网格精度默认高精度。
 5. 内置简体中文 / English 双语支持：首次自动匹配 Fusion 界面语言，并支持在面板中随时切换并记忆。
 """
 
@@ -137,7 +137,7 @@ _INVALID_FILENAME_CHARS = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
 _I18N = {
     LANG_ZH: {
         'cmd_name': '一键导出 / 切片',
-        'cmd_tooltip': '多选实体或零部件，一键直接导入指定切片软件，或批量导出为高精度 STL、3MF、OBJ 文件。',
+        'cmd_tooltip': '多选实体或零部件，一键直接导入指定切片软件，或批量导出高精度 STL、3MF、OBJ 与 STEP 模型文件。',
         'selection_label': '选择实体/零部件',
         'selection_prompt': '点选或框选要导出或发送到切片软件的实体与零部件（支持多选）',
         'action_label': '输出去向',
@@ -165,11 +165,12 @@ _I18N = {
         'format_stl': 'STL（推荐）',
         'format_3mf': '3MF',
         'format_obj': 'OBJ',
+        'format_step': 'STEP（CAD 实体）',
         'scope_label': '导出方式',
         'scope_separate': '独立零件（每个选中项单独处理）',
-        'scope_whole': '合并整体（全部合成为单个 STL）',
-        'scope_tip_stl': '独立零件：每个选中项各生成一个文件；合并整体：将全部选中项合成为单个 STL 文件。',
-        'scope_tip_non_stl': '当前为 {fmt} 格式，暂不支持“合并整体”，请切换为“独立零件”或改选 STL。',
+        'scope_whole': '合并整体（全部合成为单个文件）',
+        'scope_tip_supported': '独立零件：每个选中项各生成一个文件；合并整体：将全部选中项合成为单个 {fmt} 文件。',
+        'scope_tip_non_whole': '当前为 {fmt} 格式，暂不支持“合并整体”，请切换为“独立零件”或改选 STL / STEP。',
         'quality_label': '网格精度',
         'quality_high': '高（精细，推荐）',
         'quality_medium': '中（均衡）',
@@ -185,8 +186,8 @@ _I18N = {
         'language_label': '界面语言 / Language',
         'language_tip': '切换插件界面与提示语言（自动记住选择）。',
         'help_slicer': '直接通过临时目录导出并一次性导入所选切片软件，不占用本地文件夹；全部成功时静默切入切片软件，无多余弹窗。',
-        'help_both': '将文件保存到指定本地文件夹后，立即启动所选切片软件并一次性批量导入；默认采用高精度网格。',
-        'help_local': '将选中的实体或零部件批量保存到本地文件夹；“独立零件”逐个存文件，“合并整体”合成单个 STL。',
+        'help_both': '将文件保存到指定本地文件夹后，立即启动所选切片软件并一次性批量导入；支持 STL、3MF、OBJ 及 STEP。',
+        'help_local': '将选中的实体或零部件批量保存到本地文件夹（支持 STL、3MF、OBJ、STEP）；“独立零件”逐个存文件，“合并整体”支持合成为单个 STL 或 STEP。',
         'dlg_slicer_title': '选择切片软件程序',
         'dlg_slicer_filter_win': '可执行程序 (*.exe);;所有文件 (*.*)',
         'dlg_slicer_filter_mac': '应用程序 (*.app);;所有文件 (*)',
@@ -201,7 +202,9 @@ _I18N = {
         'err_input_changed': '更新界面选项失败：\n{err}',
         'err_not_design': '当前未处于“设计”工作环境，无法导出模型。',
         'err_no_entities': '请至少选择一个有效的实体或零部件。',
-        'err_whole_stl_only': '“合并整体”模式目前仅支持 STL 格式，请改选 STL 或切换为“独立零件”模式。',
+        'err_whole_format_only': '“合并整体”模式目前仅支持 STL 和 STEP 格式，请改选 STL / STEP 或切换为“独立零件”模式。',
+        'err_step_temp_doc': '无法创建用于组装 STEP 的后台临时文档。',
+        'err_step_no_bodies': '所选对象中未找到可导出为 STEP 的有效实体几何。',
         'err_no_valid_slicer': '未指定有效的切片软件，请先选择切片软件程序路径。',
         'err_invalid_subfolder': '子文件夹名称无效，请避免留空或包含非法字符。',
         'err_not_dir': '目标路径不是有效的文件夹',
@@ -230,6 +233,7 @@ _I18N = {
         'sum_action_export': '导出',
         'sum_done': '{action}完成：成功 {ok} 个，失败 {fail} 个。',
         'sum_meta': '格式：{fmt} ｜ 方式：{scope} ｜ 精度：{quality}',
+        'sum_meta_cad': '格式：{fmt} ｜ 方式：{scope}',
         'sum_stl_bin': '（二进制）',
         'sum_stl_ascii': '（ASCII）',
         'sum_scope_whole': '合并整体',
@@ -250,7 +254,7 @@ _I18N = {
     },
     LANG_EN: {
         'cmd_name': 'Quick Export / Slice',
-        'cmd_tooltip': 'Multi-select bodies or components to send straight to your slicer or batch export high-detail STL, 3MF, or OBJ meshes.',
+        'cmd_tooltip': 'Multi-select bodies or components to send straight to your slicer or batch export high-detail STL, 3MF, OBJ, or STEP files.',
         'selection_label': 'Bodies / Components',
         'selection_prompt': 'Select one or more solid bodies or component occurrences',
         'action_label': 'Destination',
@@ -278,11 +282,12 @@ _I18N = {
         'format_stl': 'STL (Recommended)',
         'format_3mf': '3MF',
         'format_obj': 'OBJ',
+        'format_step': 'STEP (CAD Solid)',
         'scope_label': 'Export Mode',
         'scope_separate': 'Separate Parts (one file per selection)',
-        'scope_whole': 'Merged Single STL (combine all)',
-        'scope_tip_stl': 'Separate Parts creates one file per selection; Merged Single STL combines everything into one STL.',
-        'scope_tip_non_stl': 'Merged mode is only supported for STL. Switch to Separate Parts or choose STL instead of {fmt}.',
+        'scope_whole': 'Merged Single File (combine all)',
+        'scope_tip_supported': 'Separate Parts creates one file per selection; Merged Single File combines everything into one {fmt}.',
+        'scope_tip_non_whole': 'Merged mode is supported for STL and STEP only. Switch to Separate Parts or choose STL / STEP instead of {fmt}.',
         'quality_label': 'Mesh Refinement',
         'quality_high': 'High (Fine, Recommended)',
         'quality_medium': 'Medium (Balanced)',
@@ -298,8 +303,8 @@ _I18N = {
         'language_label': 'Language / 界面语言',
         'language_tip': 'Switch add-in interface language (saved automatically).',
         'help_slicer': 'Exports via a managed temporary folder and opens all selected parts at once in your slicer. Launches silently on success.',
-        'help_both': 'Saves meshes to your chosen folder, then immediately opens and imports all files into your slicer.',
-        'help_local': 'Batch-exports selected bodies or components to your local folder using High mesh refinement by default.',
+        'help_both': 'Saves files (STL, 3MF, OBJ, or STEP) to your chosen folder, then immediately opens and imports all files into your slicer.',
+        'help_local': 'Batch-exports selected bodies or components locally (STL, 3MF, OBJ, or STEP). Separate Parts creates individual files; Merged combines into one STL or STEP.',
         'dlg_slicer_title': 'Select Slicer Executable',
         'dlg_slicer_filter_win': 'Executables (*.exe);;All Files (*.*)',
         'dlg_slicer_filter_mac': 'Applications (*.app);;All Files (*)',
@@ -307,14 +312,16 @@ _I18N = {
         'unnamed_part': 'Untitled_Part',
         'whole_default_name': 'MergedExport',
         'unknown_entity': 'Unknown Object',
-        'whole_export_item': 'Merged STL Export',
+        'whole_export_item': 'Merged Export',
         'err_open_dialog': 'Failed to open command dialog:\n{err}',
         'err_invalid_slicer_pick': 'The selected path is not a valid slicer executable:\n{path}',
         'err_pick_slicer': 'Failed to select slicer:\n{err}',
         'err_input_changed': 'Failed to update dialog options:\n{err}',
         'err_not_design': 'Please switch to the Design workspace before exporting meshes.',
         'err_no_entities': 'Please select at least one valid body or component.',
-        'err_whole_stl_only': 'Merged mode currently supports STL only. Please choose STL or switch to Separate Parts.',
+        'err_whole_format_only': 'Merged mode supports STL and STEP only. Please choose STL / STEP or switch to Separate Parts.',
+        'err_step_temp_doc': 'Failed to create background temporary document for STEP assembly.',
+        'err_step_no_bodies': 'No valid solid B-Rep bodies were found in the selection for STEP export.',
         'err_no_valid_slicer': 'No valid slicer is selected. Please browse and select a slicer executable.',
         'err_invalid_subfolder': 'Invalid subfolder name. Please enter a non-empty name without illegal characters.',
         'err_not_dir': 'Target path is not a valid directory',
@@ -343,9 +350,10 @@ _I18N = {
         'sum_action_export': 'Export',
         'sum_done': '{action} finished: {ok} succeeded, {fail} failed.',
         'sum_meta': 'Format: {fmt} | Mode: {scope} | Refinement: {quality}',
+        'sum_meta_cad': 'Format: {fmt} | Mode: {scope}',
         'sum_stl_bin': ' (Binary)',
         'sum_stl_ascii': ' (ASCII)',
-        'sum_scope_whole': 'Merged Single STL',
+        'sum_scope_whole': 'Merged Single File',
         'sum_scope_separate': 'Separate Parts',
         'sum_folder': 'Output Folder: {folder}',
         'sum_folder_temp': '{folder} (Temporary)',
@@ -871,6 +879,8 @@ def _get_quality_value(quality_key):
 def _get_format_info(label):
     """将格式文字转换为格式标识和文件扩展名。"""
     text = str(label or '').upper()
+    if 'STEP' in text or 'STP' in text:
+        return 'STEP', 'step'
     if '3MF' in text:
         return '3MF', '3mf'
     if 'OBJ' in text:
@@ -925,7 +935,7 @@ def _create_export_options(export_manager, format_name, geometry, lang=LANG_ZH):
 
 
 def _export_geometry(export_manager, geometry, output_path, format_name, binary_format, quality_value, lang=LANG_ZH):
-    """将一个 Fusion 几何对象导出为指定格式文件。"""
+    """将一个 Fusion 几何对象导出为指定网格格式文件。"""
     options = _create_export_options(export_manager, format_name, geometry, lang=lang)
     options.filename = output_path
     options.sendToPrintUtility = False
@@ -935,6 +945,175 @@ def _export_geometry(export_manager, geometry, output_path, format_name, binary_
 
     if not export_manager.execute(options):
         raise RuntimeError(_tr(lang, 'err_export_failed'))
+
+
+def _collect_entity_world_bodies(entity, temp_brep_mgr):
+    """收集实体或零部件实例在根装配世界坐标系下的临时 BRepBody 副本列表: [(name, transient_body), ...]。"""
+    results = []
+
+    body = adsk.fusion.BRepBody.cast(entity)
+    if body:
+        if not getattr(body, 'isSolid', True):
+            return results
+        ctx = getattr(body, 'assemblyContext', None)
+        native = getattr(body, 'nativeObject', None) or body
+        copied = temp_brep_mgr.copy(native)
+        if ctx is not None:
+            matrix = getattr(ctx, 'transform2', None) or getattr(ctx, 'transform', None)
+            if matrix is not None:
+                temp_brep_mgr.transform(copied, matrix)
+        results.append((getattr(body, 'name', '') or 'Body', copied))
+        return results
+
+    occ = adsk.fusion.Occurrence.cast(entity)
+    if occ:
+        def _walk_occurrence(curr_occ, include_hidden=False):
+            comp = curr_occ.component
+            if comp:
+                matrix = getattr(curr_occ, 'transform2', None) or getattr(curr_occ, 'transform', None)
+                for b in comp.bRepBodies:
+                    if not getattr(b, 'isSolid', True):
+                        continue
+                    if not include_hidden:
+                        try:
+                            proxy = b.createForAssemblyContext(curr_occ)
+                            if proxy and not proxy.isVisible:
+                                continue
+                        except Exception:
+                            if not getattr(b, 'isLightBulbOn', True):
+                                continue
+                    copied = temp_brep_mgr.copy(b)
+                    if matrix is not None:
+                        temp_brep_mgr.transform(copied, matrix)
+                    results.append((getattr(b, 'name', '') or 'Body', copied))
+            for child in curr_occ.childOccurrences:
+                if not include_hidden and not getattr(child, 'isLightBulbOn', True):
+                    continue
+                _walk_occurrence(child, include_hidden=include_hidden)
+
+        _walk_occurrence(occ, include_hidden=False)
+        # 若用户专门选中了处于隐藏状态的零部件，兜底收集其全部实体避免导空。
+        if not results:
+            _walk_occurrence(occ, include_hidden=True)
+        return results
+
+    comp = adsk.fusion.Component.cast(entity)
+    if comp:
+        for b in comp.bRepBodies:
+            if not getattr(b, 'isSolid', True):
+                continue
+            results.append((getattr(b, 'name', '') or 'Body', temp_brep_mgr.copy(b)))
+        return results
+
+    return results
+
+
+def _export_step_via_temp_doc(grouped_bodies, output_path, lang=LANG_ZH):
+    """在后台无界面直接建模临时文档中组装实体并导出为 STEP，不改动用户当前设计。"""
+    temp_doc = _app.documents.add(adsk.core.DocumentTypes.FusionDesignDocumentType, False)
+    if not temp_doc:
+        raise RuntimeError(_tr(lang, 'err_step_temp_doc'))
+
+    try:
+        temp_design = adsk.fusion.Design.cast(
+            temp_doc.products.itemByProductType('DesignProductType')
+        )
+        if not temp_design:
+            raise RuntimeError(_tr(lang, 'err_step_temp_doc'))
+        temp_design.designType = adsk.fusion.DesignTypes.DirectDesignType
+        temp_root = temp_design.rootComponent
+
+        added_count = 0
+        if len(grouped_bodies) == 1:
+            # 单个独立实体直接放在根组件下，避免多余的嵌套装配层级。
+            _, bodies = grouped_bodies[0]
+            for b_name, transient_body in bodies:
+                new_body = temp_root.bRepBodies.add(transient_body)
+                if new_body and b_name:
+                    try:
+                        new_body.name = b_name
+                    except Exception:
+                        pass
+                added_count += 1
+        else:
+            # 多选合并导出时，每个选中对象建一个命名子零部件，兼顾精准装配位姿与清晰结构名。
+            identity = adsk.core.Matrix3D.create()
+            for group_name, bodies in grouped_bodies:
+                if not bodies:
+                    continue
+                sub_occ = temp_root.occurrences.addNewComponent(identity)
+                sub_comp = sub_occ.component
+                if group_name:
+                    try:
+                        sub_comp.name = group_name
+                    except Exception:
+                        pass
+                for b_name, transient_body in bodies:
+                    new_body = sub_comp.bRepBodies.add(transient_body)
+                    if new_body and b_name:
+                        try:
+                            new_body.name = b_name
+                        except Exception:
+                            pass
+                    added_count += 1
+
+        if added_count == 0:
+            raise RuntimeError(_tr(lang, 'err_step_no_bodies'))
+
+        step_export_mgr = temp_design.exportManager
+        creator = getattr(step_export_mgr, 'createSTEPExportOptions', None)
+        if not creator:
+            raise RuntimeError(_tr(lang, 'err_format_unsupported', fmt='STEP'))
+        options = creator(output_path, temp_root)
+        if not options:
+            raise RuntimeError(_tr(lang, 'err_options_null', fmt='STEP'))
+        if not step_export_mgr.execute(options):
+            raise RuntimeError(_tr(lang, 'err_export_failed'))
+    finally:
+        try:
+            temp_doc.close(False)
+        except Exception:
+            pass
+
+
+def _export_single_step_entity(export_manager, geometry, display_name, output_path, lang=LANG_ZH):
+    """将单个选中的零部件或实体导出为独立 STEP 文件。"""
+    occ = adsk.fusion.Occurrence.cast(geometry)
+    comp = occ.component if occ else adsk.fusion.Component.cast(geometry)
+    if comp is not None:
+        creator = getattr(export_manager, 'createSTEPExportOptions', None)
+        if not creator:
+            raise RuntimeError(_tr(lang, 'err_format_unsupported', fmt='STEP'))
+        options = creator(output_path, comp)
+        if not options:
+            raise RuntimeError(_tr(lang, 'err_options_null', fmt='STEP'))
+        if export_manager.execute(options):
+            return
+
+    # 单个实体（BRepBody）或直接导出失败时，走无损后台临时文档导出。
+    temp_brep_mgr = adsk.fusion.TemporaryBRepManager.get()
+    bodies = _collect_entity_world_bodies(geometry, temp_brep_mgr)
+    if not bodies:
+        raise RuntimeError(_tr(lang, 'err_step_no_bodies'))
+    _export_step_via_temp_doc([(display_name, bodies)], output_path, lang=lang)
+
+
+def _export_merged_step_entities(resolved_entities, output_path, lang=LANG_ZH):
+    """将多个选中的实体与零部件按精准装配相对位置合并导出为单个 STEP 文件。"""
+    temp_brep_mgr = adsk.fusion.TemporaryBRepManager.get()
+    grouped_bodies = []
+    for geometry, display_name, _ in resolved_entities:
+        bodies = _collect_entity_world_bodies(geometry, temp_brep_mgr)
+        if bodies:
+            grouped_bodies.append((display_name, bodies))
+        try:
+            adsk.doEvents()
+        except Exception:
+            pass
+
+    if not grouped_bodies:
+        raise RuntimeError(_tr(lang, 'err_step_no_bodies'))
+    _export_step_via_temp_doc(grouped_bodies, output_path, lang=lang)
 
 
 def _merge_binary_stl_files(input_paths, output_path, lang=LANG_ZH):
@@ -1108,6 +1287,7 @@ class ExportSession:
         self._folder_dialog_open = False
         self._slicer_dialog_open = False
         self._updating_language = False
+        self._format_includes_step = None
 
         self.handlers = []
 
@@ -1161,14 +1341,20 @@ class ExportSession:
         ):
             self.action_mode_input.listItems.add(self._t(text_key), mode_key == selected_mode, '')
 
-    def _populate_format_dropdown(self, selected_fmt):
-        self.format_input.listItems.clear()
-        for fmt_key, text_key in (
+    def _populate_format_dropdown(self, selected_fmt, allow_step=True):
+        if not allow_step and selected_fmt == 'STEP':
+            selected_fmt = 'STL'
+        choices = [
             ('STL', 'format_stl'),
             ('3MF', 'format_3mf'),
             ('OBJ', 'format_obj'),
-        ):
+        ]
+        if allow_step:
+            choices.append(('STEP', 'format_step'))
+        self.format_input.listItems.clear()
+        for fmt_key, text_key in choices:
             self.format_input.listItems.add(self._t(text_key), fmt_key == selected_fmt, '')
+        self._format_includes_step = allow_step
 
     def _populate_scope_dropdown(self, selected_scope):
         self.export_scope_input.listItems.clear()
@@ -1235,7 +1421,7 @@ class ExportSession:
             else:
                 cur_action = _get_action_mode(self.settings.get('last_action', 'slicer'))
                 cur_fmt = str(self.settings.get('last_format', self.settings.get('slicer_format', 'STL'))).upper()
-                if cur_fmt not in ('STL', '3MF', 'OBJ'):
+                if cur_fmt not in ('STL', '3MF', 'OBJ', 'STEP'):
                     cur_fmt = 'STL'
                 cur_scope = self.settings.get('last_scope', self.settings.get('slicer_scope', 'separate'))
                 cur_quality = _normalize_quality_key(
@@ -1273,7 +1459,7 @@ class ExportSession:
 
             self._populate_action_dropdown(cur_action)
             self._populate_slicer_dropdown(preferred_path=cur_slicer_path)
-            self._populate_format_dropdown(cur_fmt)
+            self._populate_format_dropdown(cur_fmt, allow_step=(cur_action in ('local', 'both')))
             self._populate_scope_dropdown(cur_scope)
             self._populate_quality_dropdown(cur_quality)
 
@@ -1311,6 +1497,11 @@ class ExportSession:
         show_slicer = action_mode in ('slicer', 'both')
         show_folder = action_mode in ('local', 'both')
 
+        # STEP 仅在保存到本地（local / both）时提供；切回纯发切片模式时自动切回 STL。
+        if self.format_input and self._format_includes_step != show_folder:
+            cur_fmt = self._current_format_name()
+            self._populate_format_dropdown(cur_fmt, allow_step=show_folder)
+
         if self.slicer_select_input:
             self.slicer_select_input.isVisible = show_slicer
         if self.slicer_browse_button:
@@ -1327,14 +1518,18 @@ class ExportSession:
 
         format_name = self._current_format_name()
 
+        # STEP 为精确 CAD 实体格式，无需网格细分精度与二进制 STL 开关。
+        if self.quality_input:
+            self.quality_input.isVisible = format_name != 'STEP'
+
         if self.binary_input:
             self.binary_input.isVisible = bool(show_folder and format_name == 'STL')
 
         if self.export_scope_input:
-            if format_name == 'STL':
-                self.export_scope_input.tooltip = self._t('scope_tip_stl')
+            if format_name in ('STL', 'STEP'):
+                self.export_scope_input.tooltip = self._t('scope_tip_supported', fmt=format_name)
             else:
-                self.export_scope_input.tooltip = self._t('scope_tip_non_stl', fmt=format_name)
+                self.export_scope_input.tooltip = self._t('scope_tip_non_whole', fmt=format_name)
 
         if self.help_text_input:
             if action_mode == 'slicer':
@@ -1597,7 +1792,7 @@ class ExportSession:
 
         format_name = self._current_format_name()
         export_scope = self._current_scope()
-        if export_scope == 'whole' and format_name != 'STL':
+        if export_scope == 'whole' and format_name not in ('STL', 'STEP'):
             args.areInputsValid = False
             return
 
@@ -1637,8 +1832,8 @@ class ExportSession:
             format_label = format_item.name if format_item else 'STL'
             format_name, extension = _get_format_info(format_label)
             export_scope = self._current_scope()
-            if export_scope == 'whole' and format_name != 'STL':
-                _ui.messageBox(self._t('err_whole_stl_only'))
+            if export_scope == 'whole' and format_name not in ('STL', 'STEP'):
+                _ui.messageBox(self._t('err_whole_format_only'))
                 return
 
             quality_key = self._current_quality_key()
@@ -1709,29 +1904,32 @@ class ExportSession:
                             extension,
                             lang=self.lang,
                         )
-                        temp_dir = tempfile.mkdtemp(prefix='FusionQuickSlice_')
-                        temp_paths = []
-                        try:
-                            for index, (geometry, _, _) in enumerate(resolved_entities):
-                                temp_path = os.path.join(temp_dir, 'part_{}.stl'.format(index))
-                                _export_geometry(
-                                    export_manager,
-                                    geometry,
-                                    temp_path,
-                                    'STL',
-                                    binary_format,
-                                    quality_value,
-                                    lang=self.lang,
-                                )
-                                temp_paths.append(temp_path)
-                                try:
-                                    adsk.doEvents()
-                                except Exception:
-                                    pass
+                        if format_name == 'STEP':
+                            _export_merged_step_entities(resolved_entities, output_path, lang=self.lang)
+                        else:
+                            temp_dir = tempfile.mkdtemp(prefix='FusionQuickSlice_')
+                            temp_paths = []
+                            try:
+                                for index, (geometry, _, _) in enumerate(resolved_entities):
+                                    temp_path = os.path.join(temp_dir, 'part_{}.stl'.format(index))
+                                    _export_geometry(
+                                        export_manager,
+                                        geometry,
+                                        temp_path,
+                                        'STL',
+                                        binary_format,
+                                        quality_value,
+                                        lang=self.lang,
+                                    )
+                                    temp_paths.append(temp_path)
+                                    try:
+                                        adsk.doEvents()
+                                    except Exception:
+                                        pass
 
-                            _merge_stl_files(temp_paths, output_path, binary_format, lang=self.lang)
-                        finally:
-                            shutil.rmtree(temp_dir, ignore_errors=True)
+                                _merge_stl_files(temp_paths, output_path, binary_format, lang=self.lang)
+                            finally:
+                                shutil.rmtree(temp_dir, ignore_errors=True)
 
                         successes.append(output_path)
                         for _, display_name, hide_target in resolved_entities:
@@ -1747,15 +1945,24 @@ class ExportSession:
 
                     output_path = _unique_path(export_folder, display_name, used_paths, extension, lang=self.lang)
                     try:
-                        _export_geometry(
-                            export_manager,
-                            geometry,
-                            output_path,
-                            format_name,
-                            binary_format,
-                            quality_value,
-                            lang=self.lang,
-                        )
+                        if format_name == 'STEP':
+                            _export_single_step_entity(
+                                export_manager,
+                                geometry,
+                                display_name,
+                                output_path,
+                                lang=self.lang,
+                            )
+                        else:
+                            _export_geometry(
+                                export_manager,
+                                geometry,
+                                output_path,
+                                format_name,
+                                binary_format,
+                                quality_value,
+                                lang=self.lang,
+                            )
                         successes.append(output_path)
                         exported_hide_targets.append((display_name, hide_target))
                     except Exception as export_error:
@@ -1819,9 +2026,14 @@ class ExportSession:
             quality_summary = self._t('quality_short_' + quality_key)
             action_title = self._t('sum_action_slicer') if action_mode == 'slicer' else self._t('sum_action_export')
             folder_display = export_folder if save_locally else self._t('sum_folder_temp', folder=export_folder)
+            meta_line = (
+                self._t('sum_meta_cad', fmt=format_summary, scope=scope_summary)
+                if format_name == 'STEP'
+                else self._t('sum_meta', fmt=format_summary, scope=scope_summary, quality=quality_summary)
+            )
             lines = [
                 self._t('sum_done', action=action_title, ok=len(successes), fail=len(failures)),
-                self._t('sum_meta', fmt=format_summary, scope=scope_summary, quality=quality_summary),
+                meta_line,
                 self._t('sum_folder', folder=folder_display),
             ]
 

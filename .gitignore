@@ -1,0 +1,14 @@
+# Runtime user preferences (contains local slicer / folder paths)
+settings.json
+
+# Python caches
+__pycache__/
+*.py[cod]
+
+# Editor & OS files
+.vscode/
+.DS_Store
+Thumbs.db
+
+# Release archives
+*.zip

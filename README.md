@@ -5,16 +5,19 @@
 **Fusion 360 多选一键发送至切片软件 & 批量导出网格插件**
 
 <p>
-  <a href="./README.md"><img src="https://img.shields.io/badge/%E8%AF%AD%E8%A8%80-%E7%AE%80%E4%BD%93%E4%B8%AD%E6%96%87-1677ff?style=for-the-badge" alt="简体中文"></a>
-  <a href="./README_EN.md"><img src="https://img.shields.io/badge/Language-English-555555?style=for-the-badge" alt="English"></a>
+  <a href="https://github.com/Yzong27/FusionQuickSlice/blob/main/README_EN.md"><img src="https://img.shields.io/badge/Language-Switch%20to%20English%20%E2%86%92-1677ff?style=for-the-badge" alt="Switch to English"></a>
   <a href="https://github.com/Yzong27/FusionQuickSlice/releases/latest"><img src="https://img.shields.io/badge/%E4%B8%8B%E8%BD%BD-%E6%9C%80%E6%96%B0%E5%8F%91%E8%A1%8C%E7%89%88-2ea44f?style=for-the-badge&logo=github" alt="下载最新发行版"></a>
+</p>
+
+<p>
+  <strong>当前：简体中文</strong> &nbsp;|&nbsp; <a href="https://github.com/Yzong27/FusionQuickSlice/blob/main/README_EN.md"><strong>🌐 切换为 English</strong></a>
 </p>
 
 <p>
   <img src="https://img.shields.io/badge/Autodesk-Fusion%20360%20Add--In-ff6b00?style=flat-square" alt="Fusion 360 Add-In">
   <img src="https://img.shields.io/badge/Platform-Windows%20%7C%20macOS-0078d4?style=flat-square" alt="Windows | macOS">
   <img src="https://img.shields.io/badge/i18n-%E4%B8%AD%E6%96%87%20%7C%20English-722ed1?style=flat-square" alt="Bilingual ZH/EN">
-  <a href="./LICENSE"><img src="https://img.shields.io/badge/License-MIT-green?style=flat-square" alt="MIT License"></a>
+  <a href="https://github.com/Yzong27/FusionQuickSlice/blob/main/LICENSE"><img src="https://img.shields.io/badge/License-MIT-green?style=flat-square" alt="MIT License"></a>
 </p>
 
 </div>
